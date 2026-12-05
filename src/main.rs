@@ -8,6 +8,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use appcore::localization::Language;
 use appcore::prelude::*;
 
 const MIN_ZOOM: f32 = 0.01;
@@ -62,17 +63,18 @@ impl ViewerDocument {
         *self.rotated.borrow_mut() = Some((turns, result.clone()));
         Ok(result)
     }
-    fn display_name(&self) -> String {
+    fn display_name(&self, language: Language) -> String {
         self.path
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or("Document")
+            .unwrap_or(language.text("Document", "画像"))
             .to_owned()
     }
 }
 
 #[derive(Clone)]
 struct ViewerModel {
+    language: Language,
     document: State<Option<ViewerDocument>>,
     zoom: State<f32>,
     fit_to_window: State<bool>,
@@ -86,14 +88,15 @@ struct ViewerModel {
 
 impl ViewerModel {
     fn new() -> Self {
-        let model = Self::empty();
+        let model = Self::empty(Language::current());
         if let Some(path) = document_argument() {
             model.open_or_alert(path);
         }
         model
     }
-    fn empty() -> Self {
+    fn empty(language: Language) -> Self {
         Self {
+            language,
             document: State::new(None),
             zoom: State::new(1.0),
             fit_to_window: State::new(true),
@@ -107,7 +110,7 @@ impl ViewerModel {
     }
 
     fn open(&self, path: &Path) -> Result<(), String> {
-        let document = load_document(path)?;
+        let document = load_document(path, self.language)?;
         self.set_document(document);
         Ok(())
     }
@@ -117,7 +120,7 @@ impl ViewerModel {
         let bytes = opened
             .read_to_end_limited(MAX_DOCUMENT_BYTES as usize)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let document = decode_document_bytes(&path, &bytes)?;
+        let document = decode_document_bytes(&path, &bytes, self.language)?;
         eprintln!("Viewer.app: opened delegated document {}", path.display());
         self.set_document_navigation(document, false);
         Ok(())
@@ -129,7 +132,7 @@ impl ViewerModel {
 
     fn open_selected(&self, file: appcore::DocumentFile) -> Result<(), String> {
         let bytes = file.read_limited(MAX_DOCUMENT_BYTES as usize).map_err(|e| e.to_string())?;
-        let document = decode_document_bytes(file.path(), &bytes)?;
+        let document = decode_document_bytes(file.path(), &bytes, self.language)?;
         self.set_document_navigation(document, false);
         Ok(())
     }
@@ -153,14 +156,20 @@ impl ViewerModel {
     fn open_or_alert(&self, path: PathBuf) {
         if let Err(message) = self.open(&path) {
             self.alert
-                .present_error("The document could not be opened.", message);
+                .present_error(
+                    self.language.text("The document could not be opened.", "画像を開けませんでした。"),
+                    message,
+                );
         }
     }
 
     fn open_delegated_or_alert(&self, opened: document::OpenedDocument) {
         if let Err(message) = self.open_delegated(opened) {
             self.alert
-                .present_error("The document could not be opened.", message);
+                .present_error(
+                    self.language.text("The document could not be opened.", "画像を開けませんでした。"),
+                    message,
+                );
         }
     }
 
@@ -262,7 +271,7 @@ impl App for ViewerApp {
         .collect();
         let open_panel = OpenPanel::with_file(
             OpenPanelOptions {
-                title: String::from("Open in Viewer"),
+                title: model.language.text("Open in Viewer", "画像を開く").to_owned(),
                 allowed_content_types,
                 ..OpenPanelOptions::default()
             },
@@ -277,11 +286,13 @@ impl App for ViewerApp {
 
     fn window(&self) -> WindowOptions {
         let layout = Theme::current().layout;
+        let language = self.model.language;
+        let app_name = language.text("Viewer", "画像ビューア");
         let title = self.model.document.with(|document| {
             document
                 .as_ref()
-                .map(|document| format!("{} — Viewer", document.display_name()))
-                .unwrap_or_else(|| String::from("Viewer"))
+                .map(|document| format!("{} — {app_name}", document.display_name(language)))
+                .unwrap_or_else(|| app_name.to_owned())
         });
         WindowOptions::new(title)
             .size(layout.standard_window_width, layout.standard_window_height)
@@ -289,6 +300,7 @@ impl App for ViewerApp {
     }
 
     fn body(&self, _context: &ViewContext) -> Self::Body {
+        let language = self.model.language;
         let document = self.model.document.get();
         let has_document = document.is_some();
         let menu_panel = self.open_panel.clone();
@@ -301,7 +313,7 @@ impl App for ViewerApp {
         let content: Box<dyn View> = if has_document {
             Box::new(canvas::ImageCanvas(self.model.clone()))
         } else {
-            empty_view(self.open_panel.clone())
+            empty_view(self.open_panel.clone(), language)
         };
         let status_bar = Toolbar::bottom(ui::DocumentStatus(self.model.clone()));
 
@@ -328,27 +340,27 @@ impl App for ViewerApp {
         Box::new(
             ApplicationMenuBar::new(root)
                 .menu(
-                    ApplicationMenu::new("File")
+                    ApplicationMenu::new(language.text("File", "ファイル"))
                         .item(
-                            ApplicationMenuItem::new("Open…", move || {
+                            ApplicationMenuItem::new(language.text("Open…", "開く…"), move || {
                                 menu_open_model.show_open(&menu_panel)
                             })
                             .shortcut(MenuShortcut::command('o', "Ctrl+O")),
                         )
                         .separator()
                         .item(
-                            ApplicationMenuItem::new("Close", request_close_key_window)
+                            ApplicationMenuItem::new(language.text("Close", "閉じる"), request_close_key_window)
                                 .shortcut(MenuShortcut::command('w', "Ctrl+W")),
                         )
                         .item(
-                            ApplicationMenuItem::new("Quit Viewer", request_quit)
+                            ApplicationMenuItem::new(language.text("Quit Viewer", "画像ビューアを終了"), request_quit)
                                 .shortcut(MenuShortcut::command('q', "Ctrl+Q")),
                         ),
                 )
                 .menu(
-                    ApplicationMenu::new("View")
+                    ApplicationMenu::new(language.text("View", "表示"))
                         .item(
-                            ApplicationMenuItem::new("Zoom In", {
+                            ApplicationMenuItem::new(language.text("Zoom In", "拡大"), {
                                 let model = self.model.clone();
                                 move || model.adjust_zoom(1.25)
                             })
@@ -356,7 +368,7 @@ impl App for ViewerApp {
                             .shortcut(MenuShortcut::command('+', "Ctrl++")),
                         )
                         .item(
-                            ApplicationMenuItem::new("Zoom Out", {
+                            ApplicationMenuItem::new(language.text("Zoom Out", "縮小"), {
                                 let model = self.model.clone();
                                 move || model.adjust_zoom(0.8)
                             })
@@ -365,7 +377,7 @@ impl App for ViewerApp {
                         )
                         .separator()
                         .item(
-                            ApplicationMenuItem::new("Actual Size", {
+                            ApplicationMenuItem::new(language.text("Actual Size", "実際のサイズ"), {
                                 let model = self.model.clone();
                                 move || model.actual_size()
                             })
@@ -373,7 +385,7 @@ impl App for ViewerApp {
                             .shortcut(MenuShortcut::command('1', "Ctrl+1")),
                         )
                         .item(
-                            ApplicationMenuItem::new("Fit to Window", {
+                            ApplicationMenuItem::new(language.text("Fit to Window", "ウィンドウに合わせる"), {
                                 let model = self.model.clone();
                                 move || model.fit()
                             })
@@ -382,7 +394,7 @@ impl App for ViewerApp {
                         )
                         .separator()
                         .item(
-                            ApplicationMenuItem::new("Rotate Right", {
+                            ApplicationMenuItem::new(language.text("Rotate Right", "右に回転"), {
                                 let model = self.model.clone();
                                 move || model.rotate(true)
                             })
@@ -390,7 +402,7 @@ impl App for ViewerApp {
                             .shortcut(MenuShortcut::command('r', "Ctrl+R")),
                         )
                         .item(
-                            ApplicationMenuItem::new("Rotate Left", {
+                            ApplicationMenuItem::new(language.text("Rotate Left", "左に回転"), {
                                 let model = self.model.clone();
                                 move || model.rotate(false)
                             })
@@ -399,14 +411,14 @@ impl App for ViewerApp {
                         )
                         .separator()
                         .item(
-                            ApplicationMenuItem::new("Previous Image", {
+                            ApplicationMenuItem::new(language.text("Previous Image", "前の画像"), {
                                 let model = self.model.clone();
                                 move || model.navigate(-1)
                             })
                             .enabled(self.model.neighbor(-1).is_some()),
                         )
                         .item(
-                            ApplicationMenuItem::new("Next Image", {
+                            ApplicationMenuItem::new(language.text("Next Image", "次の画像"), {
                                 let model = self.model.clone();
                                 move || model.navigate(1)
                             })
@@ -430,27 +442,30 @@ impl App for ViewerApp {
             Err(error) => {
                 self.model
                     .alert
-                    .present_error("The document could not be opened.", error.to_string());
+                    .present_error(
+                        self.model.language.text("The document could not be opened.", "画像を開けませんでした。"),
+                        error.to_string(),
+                    );
                 true
             }
         }
     }
 }
 
-fn empty_view(open_panel: OpenPanel) -> Box<dyn View> {
+fn empty_view(open_panel: OpenPanel, language: Language) -> Box<dyn View> {
     Box::new(
         VStack::new()
             .alignment(StackAlignment::Center)
             .distribution(StackDistribution::Center)
             .gap(StackGap::Medium)
             .child(Icon::new(SymbolName::File))
-            .child(Text::styled("Open a document", TextRole::TitleMedium))
+            .child(Text::styled(language.text("Open a document", "画像を開く"), TextRole::TitleMedium))
             .child(
-                Text::body("Drop an image here, or choose one from Files.")
+                Text::body(language.text("Drop an image here, or choose one from Files.", "画像をここにドロップするか、ファイルから選択してください。"))
                     .tone(TextTone::Secondary),
             )
             .child(
-                Button::new("Open…")
+                Button::new(language.text("Open…", "開く…"))
                     .style(ButtonStyle::Primary)
                     .on_click(move || open_panel.show()),
             ),
@@ -525,34 +540,34 @@ fn is_supported_path(path: &Path) -> bool {
     })
 }
 
-fn load_document(path: &Path) -> Result<ViewerDocument, String> {
+fn load_document(path: &Path, language: Language) -> Result<ViewerDocument, String> {
     let file = fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    load_document_file(file, path)
+    load_document_file(file, path, language)
 }
 
-fn load_document_file(file: fs::File, path: &Path) -> Result<ViewerDocument, String> {
+fn load_document_file(file: fs::File, path: &Path, language: Language) -> Result<ViewerDocument, String> {
     let metadata = file
         .metadata()
         .map_err(|error| format!("{}: {error}", path.display()))?;
     if !metadata.is_file() {
-        return Err(String::from("The selected item is not a file."));
+        return Err(language.text("The selected item is not a file.", "選択した項目はファイルではありません。").to_owned());
     }
     if metadata.len() > MAX_DOCUMENT_BYTES {
-        return Err(String::from("The selected document is larger than 256 MB."));
+        return Err(language.text("The selected document is larger than 256 MB.", "256 MB を超える画像は開けません。").to_owned());
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(MAX_DOCUMENT_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("{}: {error}", path.display()))?;
-    decode_document_bytes(path, &bytes)
+    decode_document_bytes(path, &bytes, language)
 }
 
-fn decode_document_bytes(path: &Path, bytes: &[u8]) -> Result<ViewerDocument, String> {
+fn decode_document_bytes(path: &Path, bytes: &[u8], language: Language) -> Result<ViewerDocument, String> {
     if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-        return Err("The selected document is larger than 256 MB.".into());
+        return Err(language.text("The selected document is larger than 256 MB.", "256 MB を超える画像は開けません。").to_owned());
     }
     let extension =
-        extension(path).ok_or_else(|| String::from("This file type is not supported."))?;
+        extension(path).ok_or_else(|| language.text("This file type is not supported.", "このファイル形式には対応していません。").to_owned())?;
     if extension == "svg" {
         let svg = SvgData::decode(&bytes).map_err(|error| error.to_string())?;
         return Ok(ViewerDocument {
@@ -565,7 +580,7 @@ fn decode_document_bytes(path: &Path, bytes: &[u8]) -> Result<ViewerDocument, St
         });
     }
     if !is_supported_path(path) {
-        return Err(String::from("This file type is not supported."));
+        return Err(language.text("This file type is not supported.", "このファイル形式には対応していません。").to_owned());
     }
     let image = ImageData::decode(&bytes).map_err(|error| error.to_string())?;
     let (width, height) = image.dimensions();
@@ -643,7 +658,7 @@ mod tests {
     #[test]
     fn bundled_png_can_be_loaded() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("appicon.png");
-        let document = load_document(&path).expect("bundled app icon should decode");
+        let document = load_document(&path, Language::English).expect("bundled app icon should decode");
         assert!(document.width > 0.0);
         assert!(document.height > 0.0);
     }
@@ -671,12 +686,12 @@ mod viewer_workflow_tests {
         }
         fs::write(directory.join("notes.txt"), b"ignored").unwrap();
         fs::create_dir(directory.join("directory.png")).unwrap();
-        let model = ViewerModel::empty();
+        let model = ViewerModel::empty(Language::English);
         model.open(&directory.join("a.svg")).unwrap();
         assert!(model.neighbor(-1).is_none());
         assert_eq!(model.siblings.get().len(), 3);
         model.navigate(1);
-        assert_eq!(model.document.get().unwrap().display_name(), "b.SVG");
+        assert_eq!(model.document.get().unwrap().display_name(Language::English), "b.SVG");
         model.rotate(true);
         assert_eq!(model.rotation.get(), 1);
         let document = model.document.get().unwrap();
@@ -691,10 +706,10 @@ mod viewer_workflow_tests {
         model.navigate(1);
         assert_eq!(model.rotation.get(), 0);
         assert!(model.fit_to_window.get());
-        assert_eq!(model.document.get().unwrap().display_name(), "c.svg");
+        assert_eq!(model.document.get().unwrap().display_name(Language::English), "c.svg");
         assert!(model.neighbor(1).is_none());
         model.open(&directory.join("notes.txt")).unwrap_err();
-        assert_eq!(model.document.get().unwrap().display_name(), "c.svg");
+        assert_eq!(model.document.get().unwrap().display_name(Language::English), "c.svg");
         fs::remove_dir_all(directory).unwrap();
     }
     #[test]
@@ -703,7 +718,7 @@ mod viewer_workflow_tests {
         let path = directory.join("image.svg");
         let source = br#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="blue"/></svg>"#;
         fs::write(&path, source).unwrap();
-        let document = load_document(&path).unwrap();
+        let document = load_document(&path, Language::English).unwrap();
         for turns in 1..=4 {
             document.preview(turns).unwrap();
         }

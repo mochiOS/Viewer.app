@@ -57,12 +57,12 @@ impl View for ImageCanvas {
         match document.preview(self.0.rotation.get()) {
             Ok(PreviewData::Raster(image)) => Image::new(image)
                 .content_mode(ImageContentMode::Fit)
-                .accessibility_label(document.display_name())
+                .accessibility_label(document.display_name(self.0.language))
                 .paint(rect, context),
             Ok(PreviewData::Vector(svg)) => Svg::new(svg)
                 .original_colors()
                 .content_mode(SvgContentMode::Fit)
-                .accessibility_label(document.display_name())
+                .accessibility_label(document.display_name(self.0.language))
                 .paint(rect, context),
             Err(_) => Text::body("The image could not be displayed.").paint(bounds, context),
         }
@@ -166,7 +166,7 @@ mod tests {
         typography::TextMeasurer,
     };
     fn model() -> ViewerModel {
-        let model = ViewerModel::empty();
+        let model = ViewerModel::empty(Language::English);
         model.set_document(ViewerDocument {
             path: PathBuf::from("/unavailable/test.png"),
             preview: PreviewData::Raster(

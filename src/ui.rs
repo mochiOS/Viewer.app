@@ -19,6 +19,7 @@ pub(super) fn toolbar(
     panel: &OpenPanel,
     state: ActionToolbarState<Action>,
 ) -> ActionToolbar<Action> {
+    let language = model.language;
     let has_document = model.document.get().is_some();
     let open_model = model.clone();
     let open_panel = panel.clone();
@@ -33,13 +34,13 @@ pub(super) fn toolbar(
         .context_key(model.document_revision.get())
         .leading(
             Action::Open,
-            Button::new("Open…").on_click(move || open_model.show_open(&open_panel)),
+            Button::new(language.text("Open…", "開く…")).on_click(move || open_model.show_open(&open_panel)),
         )
         .leading(
             Action::Previous,
             Button::new("")
                 .leading_symbol(SymbolName::ChevronLeft)
-                .accessibility_label("Previous Image")
+                .accessibility_label(language.text("Previous Image", "前の画像"))
                 .enabled(model.neighbor(-1).is_some())
                 .on_click(move || previous.navigate(-1)),
         )
@@ -47,13 +48,13 @@ pub(super) fn toolbar(
             Action::Next,
             Button::new("")
                 .leading_symbol(SymbolName::ChevronRight)
-                .accessibility_label("Next Image")
+                .accessibility_label(language.text("Next Image", "次の画像"))
                 .enabled(model.neighbor(1).is_some())
                 .on_click(move || next.navigate(1)),
         )
         .leading(
             Action::Rotate,
-            Button::new("Rotate")
+            Button::new(language.text("Rotate", "回転"))
                 .enabled(has_document)
                 .on_click(move || rotate.rotate(true)),
         )
@@ -61,20 +62,20 @@ pub(super) fn toolbar(
             Action::ZoomOut,
             Button::new("")
                 .leading_symbol(SymbolName::SearchMinus)
-                .accessibility_label("Zoom Out")
+                .accessibility_label(language.text("Zoom Out", "縮小"))
                 .enabled(has_document)
                 .on_click(move || zoom_out.adjust_zoom(0.8)),
         )
         .trailing(
             Action::ActualSize,
-            Button::new("Actual Size")
+            Button::new(language.text("Actual Size", "実際のサイズ"))
                 .enabled(has_document)
                 .on_click(move || actual.actual_size()),
         )
         .trailing(
             Action::Fit,
-            Button::new("Fit")
-                .accessibility_label("Fit to Window")
+            Button::new(language.text("Fit", "合わせる"))
+                .accessibility_label(language.text("Fit to Window", "ウィンドウに合わせる"))
                 .enabled(has_document)
                 .on_click(move || fit.fit()),
         )
@@ -82,7 +83,7 @@ pub(super) fn toolbar(
             Action::ZoomIn,
             Button::new("")
                 .leading_symbol(SymbolName::SearchPlus)
-                .accessibility_label("Zoom In")
+                .accessibility_label(language.text("Zoom In", "拡大"))
                 .enabled(has_document)
                 .on_click(move || zoom_in.adjust_zoom(1.25)),
         )
@@ -93,8 +94,9 @@ pub(super) fn toolbar(
 pub(super) struct DocumentStatus(pub ViewerModel);
 impl DocumentStatus {
     fn content(&self) -> HStack {
+        let language = self.0.language;
         let Some(document) = self.0.document.get() else {
-            return HStack::new().child(Text::metadata("Open an image to begin").single_line(true));
+            return HStack::new().child(Text::metadata(language.text("Open an image to begin", "画像を開いてください")).single_line(true));
         };
         let turns = self.0.rotation.get();
         let size = document.dimensions(turns);
@@ -119,9 +121,9 @@ impl DocumentStatus {
             }
         );
         let detail = if self.0.navigation_error.borrow().is_some() {
-            "Folder navigation unavailable".into()
+            language.text("Folder navigation unavailable", "フォルダー内の画像を切り替えられません").into()
         } else {
-            format!("{} · {position}", document.display_name())
+            format!("{} · {position}", document.display_name(language))
         };
         HStack::new()
             .alignment(StackAlignment::Center)
@@ -160,8 +162,8 @@ mod tests {
         typography::TextMeasurer,
     };
 
-    fn fixture() -> (ViewerModel, OpenPanel) {
-        let model = ViewerModel::empty();
+    fn fixture(language: Language) -> (ViewerModel, OpenPanel) {
+        let model = ViewerModel::empty(language);
         model.set_document(ViewerDocument {
             path: PathBuf::from("/unavailable/test.png"),
             preview: PreviewData::Raster(
@@ -180,7 +182,7 @@ mod tests {
 
     #[test]
     fn narrow_toolbar_uses_native_overflow_and_rejects_stale_document_actions() {
-        let (model, panel) = fixture();
+        let (model, panel) = fixture(Language::English);
         let theme = Theme::LIGHT;
         let mut text = TextMeasurer::new();
         let mut context = EventContext::new(&theme, &theme.typography, &mut text);
@@ -234,8 +236,44 @@ mod tests {
     }
 
     #[test]
+    fn translated_toolbar_and_empty_action_expose_accessible_names() {
+        for (language, open, zoom_in, empty_heading) in [
+            (Language::English, "Open…", "Zoom In", "Open a document"),
+            (Language::Japanese, "開く…", "拡大", "画像を開く"),
+        ] {
+            let theme = Theme::LIGHT;
+            let (model, panel) = fixture(language);
+            let mut text = TextMeasurer::new();
+            let mut list = DisplayList::new();
+            let mut nodes = Vec::new();
+            let bar = toolbar(&model, &panel, ActionToolbarState::new());
+            let bounds = Rect::new(0.0, 0.0, 960.0, theme.layout.top_bar_height);
+            bar.paint(bounds, &mut PaintContext::new(&mut list, &theme, &theme.typography, &mut text)
+                .with_viewport_bounds(bounds)
+                .with_accessibility_nodes(&mut nodes));
+            for label in [open, zoom_in] {
+                let action = nodes.iter().find(|node| node.focusable && node.label.as_deref() == Some(label))
+                    .expect(label);
+                assert!(action.bounds.origin.x >= 0.0);
+                assert!(action.bounds.origin.x + action.bounds.size.width <= bounds.size.width);
+            }
+
+            let bounds = Rect::new(0.0, 0.0, 420.0, 240.0);
+            nodes.clear();
+            let mut empty_display = DisplayList::new();
+            empty_view(panel, language).paint(bounds, &mut PaintContext::new(&mut empty_display, &theme, &theme.typography, &mut text)
+                .with_viewport_bounds(bounds)
+                .with_accessibility_nodes(&mut nodes));
+            assert!(nodes.iter().any(|node| node.focusable && node.label.as_deref() == Some(open)));
+            assert!(empty_display.commands().iter().any(|item| matches!(
+                item, DrawCommand::DrawText { command } if command.text == empty_heading
+            )));
+        }
+    }
+
+    #[test]
     fn status_remeasures_fit_after_resize_and_keeps_labels_on_one_line() {
-        let (model, _) = fixture();
+        let (model, _) = fixture(Language::English);
         let theme = Theme::LIGHT;
         let mut text = TextMeasurer::new();
         let status = DocumentStatus(model.clone());
