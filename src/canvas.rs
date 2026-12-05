@@ -64,7 +64,12 @@ impl View for ImageCanvas {
                 .content_mode(SvgContentMode::Fit)
                 .accessibility_label(document.display_name(self.0.language))
                 .paint(rect, context),
-            Err(_) => Text::body("The image could not be displayed.").paint(bounds, context),
+            Err(_) => Text::body(self.0.language.text(
+                "The image could not be displayed.",
+                "画像を表示できませんでした。",
+            ))
+            .alignment(TextAlignment::Center)
+            .paint(bounds, context),
         }
         context.display_list.push(DrawCommand::PopClip);
     }

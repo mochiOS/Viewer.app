@@ -228,7 +228,10 @@ impl ViewerModel {
         let turns = (self.rotation.get() + if clockwise { 1 } else { 3 }) % 4;
         if let Err(error) = document.preview(turns) {
             self.alert
-                .present_error("The image could not be rotated.", error);
+                .present_error(
+                    self.language.text("The image could not be rotated.", "画像を回転できませんでした。"),
+                    error,
+                );
             return;
         }
         self.canvas.borrow_mut().reset();
@@ -569,7 +572,8 @@ fn decode_document_bytes(path: &Path, bytes: &[u8], language: Language) -> Resul
     let extension =
         extension(path).ok_or_else(|| language.text("This file type is not supported.", "このファイル形式には対応していません。").to_owned())?;
     if extension == "svg" {
-        let svg = SvgData::decode(&bytes).map_err(|error| error.to_string())?;
+        let svg = SvgData::decode(bytes)
+            .map_err(|error| image_decode_error(path, language, error))?;
         return Ok(ViewerDocument {
             path: path.to_path_buf(),
             width: svg.width(),
@@ -582,7 +586,8 @@ fn decode_document_bytes(path: &Path, bytes: &[u8], language: Language) -> Resul
     if !is_supported_path(path) {
         return Err(language.text("This file type is not supported.", "このファイル形式には対応していません。").to_owned());
     }
-    let image = ImageData::decode(&bytes).map_err(|error| error.to_string())?;
+    let image = ImageData::decode(bytes)
+        .map_err(|error| image_decode_error(path, language, error))?;
     let (width, height) = image.dimensions();
     let format = match extension.as_str() {
         "png" => "PNG",
@@ -600,6 +605,15 @@ fn decode_document_bytes(path: &Path, bytes: &[u8], language: Language) -> Resul
         format,
         rotated: Rc::new(RefCell::new(None)),
     })
+}
+
+fn image_decode_error(path: &Path, language: Language, detail: impl std::fmt::Display) -> String {
+    let file = path.file_name().unwrap_or_else(|| path.as_os_str()).to_string_lossy();
+    let explanation = match language {
+        Language::English => format!("The image data in “{file}” could not be read."),
+        Language::Japanese => format!("「{file}」の画像データを読み込めませんでした。"),
+    };
+    format!("{explanation}\n{detail}")
 }
 
 fn extension(path: &Path) -> Option<String> {
@@ -712,6 +726,25 @@ mod viewer_workflow_tests {
         assert_eq!(model.document.get().unwrap().display_name(Language::English), "c.svg");
         fs::remove_dir_all(directory).unwrap();
     }
+    #[test]
+    fn malformed_images_explain_the_problem_in_the_interface_language() {
+        for language in [Language::English, Language::Japanese] {
+            for name in ["broken.png", "不正な画像.svg"] {
+                let Err(message) = decode_document_bytes(Path::new(name), b"invalid image", language)
+                else {
+                    panic!("invalid image was accepted");
+                };
+                let (explanation, detail) = message.split_once('\n').expect("decoder detail");
+                let expected = match language {
+                    Language::English => format!("The image data in “{name}” could not be read."),
+                    Language::Japanese => format!("「{name}」の画像データを読み込めませんでした。"),
+                };
+                assert_eq!(explanation, expected);
+                assert!(!detail.trim().is_empty());
+            }
+        }
+    }
+
     #[test]
     fn rotating_never_modifies_the_source_file_and_keeps_vector_resolution() {
         let directory = folder();
