@@ -37,4 +37,5 @@ requires = [
     "ipc.server",
     "window.create",
     "fs.read.user",
+    "settings.read",
 ]
