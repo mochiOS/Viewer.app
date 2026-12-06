@@ -236,6 +236,43 @@ mod tests {
     }
 
     #[test]
+    fn empty_open_button_activates_after_the_view_is_rebuilt() {
+        let panel = OpenPanel::new(OpenPanelOptions::default(), |_| Ok(()));
+        let language = Language::English;
+        let theme = Theme::LIGHT;
+        let bounds = Rect::new(0.0, 0.0, 1040.0, 700.0);
+        let mut text = TextMeasurer::new();
+        let mut display = DisplayList::new();
+        let mut nodes = Vec::new();
+        let open_button = ButtonInteractionState::new();
+        let original = empty_view(panel.clone(), language, open_button.clone());
+        original.paint(
+            bounds,
+            &mut PaintContext::new(&mut display, &theme, &theme.typography, &mut text)
+                .with_viewport_bounds(bounds)
+                .with_accessibility_nodes(&mut nodes),
+        );
+        let button = nodes.iter().find(|node| node.focusable && node.label.as_deref() == Some("Open…"))
+            .expect("accessible empty-state Open button");
+        let position = Point::new(
+            button.bounds.origin.x + button.bounds.size.width / 2.0,
+            button.bounds.origin.y + button.bounds.size.height / 2.0,
+        );
+        let mut events = EventContext::new(&theme, &theme.typography, &mut text);
+        assert!(original.handle_event(bounds, &ViewEvent::PointerPressed {
+            position,
+            button: PointerButton::Primary,
+        }, &mut events).is_consumed());
+        assert!(!panel.is_visible());
+        let rebuilt = empty_view(panel.clone(), language, open_button);
+        rebuilt.handle_event(bounds, &ViewEvent::PointerReleased {
+            position,
+            button: PointerButton::Primary,
+        }, &mut events);
+        assert!(panel.is_visible(), "Open must activate when release follows a rebuild");
+    }
+
+    #[test]
     fn translated_toolbar_and_empty_action_expose_accessible_names() {
         for (language, open, zoom_in, empty_heading) in [
             (Language::English, "Open…", "Zoom In", "Open a document"),
@@ -261,7 +298,7 @@ mod tests {
             let bounds = Rect::new(0.0, 0.0, 420.0, 240.0);
             nodes.clear();
             let mut empty_display = DisplayList::new();
-            empty_view(panel, language).paint(bounds, &mut PaintContext::new(&mut empty_display, &theme, &theme.typography, &mut text)
+            empty_view(panel, language, ButtonInteractionState::new()).paint(bounds, &mut PaintContext::new(&mut empty_display, &theme, &theme.typography, &mut text)
                 .with_viewport_bounds(bounds)
                 .with_accessibility_nodes(&mut nodes));
             assert!(nodes.iter().any(|node| node.focusable && node.label.as_deref() == Some(open)));

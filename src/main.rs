@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use appcore::localization::Language;
 use appcore::prelude::*;
+use appcore::viewkit::components::ButtonInteractionState;
 
 const MIN_ZOOM: f32 = 0.01;
 const MAX_ZOOM: f32 = 8.0;
@@ -253,6 +254,7 @@ struct ViewerApp {
     model: ViewerModel,
     open_panel: OpenPanel,
     toolbar: ActionToolbarState<ui::Action>,
+    empty_open: ButtonInteractionState,
 }
 
 impl App for ViewerApp {
@@ -284,6 +286,7 @@ impl App for ViewerApp {
             model,
             open_panel,
             toolbar: ActionToolbarState::new(),
+            empty_open: ButtonInteractionState::new(),
         }
     }
 
@@ -316,7 +319,7 @@ impl App for ViewerApp {
         let content: Box<dyn View> = if has_document {
             Box::new(canvas::ImageCanvas(self.model.clone()))
         } else {
-            empty_view(self.open_panel.clone(), language)
+            empty_view(self.open_panel.clone(), language, self.empty_open.clone())
         };
         let status_bar = Toolbar::bottom(ui::DocumentStatus(self.model.clone()));
 
@@ -455,7 +458,11 @@ impl App for ViewerApp {
     }
 }
 
-fn empty_view(open_panel: OpenPanel, language: Language) -> Box<dyn View> {
+fn empty_view(
+    open_panel: OpenPanel,
+    language: Language,
+    open_button: ButtonInteractionState,
+) -> Box<dyn View> {
     Box::new(
         VStack::new()
             .alignment(StackAlignment::Center)
@@ -468,7 +475,7 @@ fn empty_view(open_panel: OpenPanel, language: Language) -> Box<dyn View> {
                     .tone(TextTone::Secondary),
             )
             .child(
-                Button::new(language.text("Open…", "開く…"))
+                Button::with_interaction_state(language.text("Open…", "開く…"), open_button)
                     .style(ButtonStyle::Primary)
                     .on_click(move || open_panel.show()),
             ),
