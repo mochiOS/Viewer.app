@@ -2,6 +2,7 @@ mod canvas;
 mod thumbnail;
 mod ui;
 
+use std::io::Write as _;
 use std::cell::RefCell;
 use std::fs;
 use std::io::Read;
@@ -122,7 +123,6 @@ impl ViewerModel {
             .read_to_end_limited(MAX_DOCUMENT_BYTES as usize)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let document = decode_document_bytes(&path, &bytes, self.language)?;
-        eprintln!("Viewer.app: opened delegated document {}", path.display());
         self.set_document_navigation(document, false);
         Ok(())
     }
@@ -642,7 +642,7 @@ fn main() -> Result<(), appcore::ViewKitError> {
         Ok(true) => return Ok(()),
         Ok(false) => {}
         Err(error) => {
-            eprintln!("Preview failed: {error}");
+            let _ = writeln!(std::io::stderr(), "Preview failed: {error}");
             std::process::exit(1);
         }
     }
@@ -650,7 +650,7 @@ fn main() -> Result<(), appcore::ViewKitError> {
         Ok(true) => return Ok(()),
         Ok(false) => {}
         Err(error) => {
-            eprintln!("Thumbnail generation failed: {error}");
+            let _ = writeln!(std::io::stderr(), "Thumbnail generation failed: {error}");
             std::process::exit(1);
         }
     }
